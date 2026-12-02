@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.4.0 (2026-12-02)
+
+
+### Added
+
+* **sessions:** Move project on a session's row moves every active session of its folder to another profile at once. The dialog says how many move, which stay and why, and which desktop apps quit first; a newer copy at the destination is only replaced once you agree, and one move failing doesn't stop the rest
+
+### Fixed
+
+* **sessions:** the Sessions list opens about four times faster the first time after launch, as transcripts are read several at a time
+
 ## 2.3.3 (2026-11-16)
 
 
