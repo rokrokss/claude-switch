@@ -450,6 +450,24 @@ describe('SessionsPanel', () => {
     expect(screen.queryByRole('menuitem')).toBeNull()
   })
 
+  it('moves every active session of a folder, search or no search, picked from a row', async () => {
+    mockSessions([
+      makeSession({ id: 'a', title: 'Refactor the parser', cwd: '/work/app' }),
+      makeSession({ id: 'b', title: 'Plan the launch', cwd: '/work/app' }),
+      makeSession({ id: 'c', title: 'Fix the build', cwd: '/work/other' }),
+      makeSession({ id: 'd', title: 'Old parser work', cwd: '/work/app', archived: true }),
+    ])
+    const { user } = await renderPanel()
+    expect(within(row('Fix the build')).queryByRole('button', { name: 'Move project' })).toBeNull()
+    await user.type(screen.getByRole('searchbox'), 'parser')
+    await user.click(within(row('Refactor the parser')).getByRole('button', { name: 'Move project' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Personal' }))
+    await screen.findByRole('dialog', { name: 'Move 2 sessions in /work/app to Personal?' })
+    await waitFor(() => expect(planSessionMove).toHaveBeenCalledTimes(2))
+    expect(planSessionMove).toHaveBeenCalledWith('p1', 'a', 'p2')
+    expect(planSessionMove).toHaveBeenCalledWith('p1', 'b', 'p2')
+  })
+
   it('offers no move when the app has no other profile', async () => {
     vi.mocked(useSidebarEntries).mockReturnValue([managedEntry('p1', 'Work', 'claude')])
     mockSessions(mixed)

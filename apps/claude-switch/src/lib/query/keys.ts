@@ -39,6 +39,10 @@ export const queryKeys = {
   // that was just done must not refetch and flash what it would do now.
   sessionMovePlan: (profileId: string, sessionId: string, destinationId: string) =>
     ['session-move-plan', profileId, sessionId, destinationId] as const,
+  // Outside the `sessions` subtree for the same reason, as each session of a
+  // project move refetches the lists.
+  projectMovePlan: (profileId: string, sessionIds: ReadonlyArray<string>, destinationId: string) =>
+    ['project-move-plan', profileId, sessionIds, destinationId] as const,
   // Outside the `sessions` subtree for the same reason: a repair that was
   // just done must not refetch its check.
   sessionRepairCheck: (profileId: string) => ['session-repair-check', profileId] as const,

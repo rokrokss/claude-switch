@@ -1,5 +1,7 @@
 import type { RepairReport } from '@/lib/types'
 
+import { distinctReasons } from './distinct-reasons'
+
 /**
  * The toast that tells the user what a repair did.
  */
@@ -21,11 +23,6 @@ export type RepairToast = {
 }
 
 /**
- * How many distinct skip reasons the toast names before it counts the rest.
- */
-const shownReasons = 3
-
-/**
  * What the toast after repairing `profileLabel`'s sessions says of `report`:
  * how many were repaired and skipped, each distinct reason for skipping once,
  * the first few of them with a count of the rest, the memory files the
@@ -33,10 +30,9 @@ const shownReasons = 3
  */
 export function repairToast(report: RepairReport, profileLabel: string): RepairToast {
   const parts = [`${report.repaired} repaired · ${report.skipped.length} skipped`]
-  const reasons = [...new Set(report.skipped.map((skipped) => skipped.reason))]
-  if (reasons.length > 0) {
-    const more = reasons.length - shownReasons
-    parts.push([...reasons.slice(0, shownReasons), ...(more > 0 ? [`+${more} more`] : [])].join('; '))
+  const reasons = distinctReasons(report.skipped.map((skipped) => skipped.reason))
+  if (reasons !== null) {
+    parts.push(reasons)
   }
   if (report.memoryConflicts.length > 0) {
     parts.push(`${profileLabel} kept its own memory of ${report.memoryConflicts.join(', ')}`)

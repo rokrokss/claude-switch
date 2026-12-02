@@ -7,6 +7,7 @@ import type { SessionRowAction } from './session-row-actions'
 import { cn } from '@/design'
 import { TooltipProvider } from '@/design/ui/tooltip'
 
+import { projectToMove } from '../lib/project-move'
 import { moveAvailability, rowActions } from '../lib/session-actions'
 import { SessionRow } from './session-row'
 import { SessionsListSkeleton, sessionsListClasses } from './sessions-panel-skeleton'
@@ -35,6 +36,11 @@ type Props = {
    * The rows to show, filtered and ordered.
    */
   sessions: Array<Session>
+  /**
+   * Every session the profile owns, unfiltered: what a project move picks
+   * its sessions from.
+   */
+  allSessions: Array<Session>
   /**
    * The app the sessions are of.
    */
@@ -67,6 +73,11 @@ type Props = {
    * Asks to move `session` to `target`, from its row.
    */
   onMove: (session: Session, target: MoveTarget) => void
+  /**
+   * Asks to move the active `sessions` of folder `cwd` to `target`, from a
+   * row of one of them.
+   */
+  onMoveProject: (cwd: string, sessions: Array<Session>, target: MoveTarget) => void
 }
 
 /**
@@ -77,6 +88,10 @@ type RowActionsInput = {
    * The session the row shows.
    */
   session: Session
+  /**
+   * Every session the profile owns, unfiltered.
+   */
+  allSessions: Array<Session>
   /**
    * The app the session is of.
    */
@@ -93,6 +108,10 @@ type RowActionsInput = {
    * Asks to move the session to `target`.
    */
   onMove: (session: Session, target: MoveTarget) => void
+  /**
+   * Asks to move the session's project to `target`.
+   */
+  onMoveProject: (cwd: string, sessions: Array<Session>, target: MoveTarget) => void
 }
 
 type SessionRowsProps = {
@@ -100,6 +119,10 @@ type SessionRowsProps = {
    * The rows to show, filtered and ordered.
    */
   sessions: Array<Session>
+  /**
+   * Every session the profile owns, unfiltered.
+   */
+  allSessions: Array<Session>
   /**
    * The app the sessions are of.
    */
@@ -116,6 +139,10 @@ type SessionRowsProps = {
    * Asks to move `session` to `target`, from its row.
    */
   onMove: (session: Session, target: MoveTarget) => void
+  /**
+   * Asks to move a project to `target`, from a row of one of its sessions.
+   */
+  onMoveProject: (cwd: string, sessions: Array<Session>, target: MoveTarget) => void
 }
 
 type EmptyNoticeProps = {
@@ -177,15 +204,11 @@ export function SessionsList({
   retrying,
   failure,
   tabTotal,
-  sessions,
-  app,
-  moveTargets,
   emptyTitle,
   emptyHint,
   onRetry,
   onClearSearch,
-  onAction,
-  onMove,
+  ...rows
 }: Props) {
   if (loading) {
     return <SessionsListSkeleton />
@@ -203,7 +226,7 @@ export function SessionsList({
   if (tabTotal === 0) {
     return <EmptyNotice title={emptyTitle} hint={emptyHint} />
   }
-  if (sessions.length === 0) {
+  if (rows.sessions.length === 0) {
     return (
       <Notice>
         <p className="text-[12.5px] text-ink">No sessions match</p>
@@ -213,14 +236,14 @@ export function SessionsList({
       </Notice>
     )
   }
-  return <SessionRows sessions={sessions} app={app} moveTargets={moveTargets} onAction={onAction} onMove={onMove} />
+  return <SessionRows {...rows} />
 }
 
 /**
  * The rows, which share one tooltip provider for why their actions are held
  * back.
  */
-function SessionRows({ sessions, app, moveTargets, onAction, onMove }: SessionRowsProps) {
+function SessionRows({ sessions, allSessions, app, moveTargets, onAction, onMove, onMoveProject }: SessionRowsProps) {
   return (
     <TooltipProvider>
       <ul aria-label="Sessions" className={sessionsListClasses}>
@@ -229,7 +252,7 @@ function SessionRows({ sessions, app, moveTargets, onAction, onMove }: SessionRo
             key={session.id}
             session={session}
             app={app}
-            actions={sessionRowActions({ session, app, moveTargets, onAction, onMove })}
+            actions={sessionRowActions({ session, allSessions, app, moveTargets, onAction, onMove, onMoveProject })}
           />
         ))}
       </ul>
@@ -251,15 +274,39 @@ function EmptyNotice({ title, hint }: EmptyNoticeProps) {
 
 /**
  * The actions `session`'s row offers: Move, when the session can go to
- * another profile, then Archive or Restore.
+ * another profile, Move project, when its folder has other active sessions
+ * to go with it, then Archive or Restore.
  */
-function sessionRowActions({ session, app, moveTargets, onAction, onMove }: RowActionsInput): Array<SessionRowAction> {
+function sessionRowActions({
+  session,
+  allSessions,
+  app,
+  moveTargets,
+  onAction,
+  onMove,
+  onMoveProject,
+}: RowActionsInput): Array<SessionRowAction> {
   const actions: Array<SessionRowAction> = rowActions(session, app).map((item) => ({
     id: item.action,
     label: actionLabels[item.action],
     disabledReason: item.disabledReason,
     onSelect: () => onAction(session, item.action),
   }))
+  const project = projectToMove(session, allSessions, moveTargets.length)
+  if (project !== null && session.cwd !== null) {
+    const cwd = session.cwd
+    actions.unshift({
+      id: 'move-project',
+      label: 'Move project',
+      targets: moveTargets,
+      onSelect: (targetId) => {
+        const target = moveTargets.find((candidate) => candidate.id === targetId)
+        if (target !== undefined) {
+          onMoveProject(cwd, project, target)
+        }
+      },
+    })
+  }
   const move = moveAvailability(session, moveTargets.length)
   if (move === null) {
     return actions
