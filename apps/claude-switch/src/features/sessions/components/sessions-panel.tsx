@@ -13,6 +13,7 @@ import { useSessions } from '../api/use-sessions'
 import { sessionCount } from '../lib/session-count'
 import { emptyTabCopy, sessionsView } from '../lib/sessions-view'
 import { ConfirmSessionActionDialog } from './confirm-session-action-dialog'
+import { MoveProjectDialog } from './move-project-dialog'
 import { MoveSessionDialog } from './move-session-dialog'
 import { RefreshFailedNote } from './refresh-failed-note'
 import { RepairBanner } from './repair-banner'
@@ -56,6 +57,25 @@ type PendingMove = {
   session: Session
   /**
    * Where to move it.
+   */
+  destination: MoveTarget
+}
+
+/**
+ * A project move the user asked for from a row, waiting on their
+ * confirmation.
+ */
+type PendingProjectMove = {
+  /**
+   * The folder the sessions work in.
+   */
+  cwd: string
+  /**
+   * The project's active sessions.
+   */
+  sessions: Array<Session>
+  /**
+   * Where to move them.
    */
   destination: MoveTarget
 }
@@ -126,6 +146,10 @@ type PendingDialogsProps = {
    */
   pendingMove: PendingMove | null
   /**
+   * The project move waiting on confirmation, if any.
+   */
+  pendingProjectMove: PendingProjectMove | null
+  /**
    * Drops the pending action.
    */
   onCloseAction: () => void
@@ -133,6 +157,10 @@ type PendingDialogsProps = {
    * Drops the pending move.
    */
   onCloseMove: () => void
+  /**
+   * Drops the pending project move.
+   */
+  onCloseProjectMove: () => void
 }
 
 type TabLabelProps = {
@@ -214,6 +242,7 @@ export function SessionsPanel({ profileId, app }: Props) {
   const [direction, setDirection] = useState<SortDirection>('desc')
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
   const [pendingMove, setPendingMove] = useState<PendingMove | null>(null)
+  const [pendingProjectMove, setPendingProjectMove] = useState<PendingProjectMove | null>(null)
   const { moveTargets, profileLabel } = useMoveTargets(profileId, app)
   const view = sessionsView(
     { sessions: sessionsQuery.data?.sessions, isError: sessionsQuery.isError, error: sessionsQuery.error },
@@ -259,6 +288,7 @@ export function SessionsPanel({ profileId, app }: Props) {
           failure={view.failure}
           tabTotal={view.tabTotal}
           sessions={view.visible}
+          allSessions={sessionsQuery.data?.sessions ?? []}
           app={app}
           moveTargets={moveTargets}
           emptyTitle={empty.title}
@@ -267,6 +297,7 @@ export function SessionsPanel({ profileId, app }: Props) {
           onClearSearch={() => setQuery('')}
           onAction={(session, action) => setPendingAction({ session, action })}
           onMove={(session, destination) => setPendingMove({ session, destination })}
+          onMoveProject={(cwd, sessions, destination) => setPendingProjectMove({ cwd, sessions, destination })}
         />
       </TabsContent>
       {view.footerShown ? <ListFooter shown={view.visible.length} total={view.tabTotal} direction={direction} /> : null}
@@ -274,8 +305,10 @@ export function SessionsPanel({ profileId, app }: Props) {
         profileId={profileId}
         pendingAction={pendingAction}
         pendingMove={pendingMove}
+        pendingProjectMove={pendingProjectMove}
         onCloseAction={() => setPendingAction(null)}
         onCloseMove={() => setPendingMove(null)}
+        onCloseProjectMove={() => setPendingProjectMove(null)}
       />
     </Tabs>
   )
@@ -347,9 +380,18 @@ function TabNotices({
 }
 
 /**
- * The confirm dialogs for an action or a move asked for from a row.
+ * The confirm dialogs for an action, a move or a project move asked for from
+ * a row.
  */
-function PendingDialogs({ profileId, pendingAction, pendingMove, onCloseAction, onCloseMove }: PendingDialogsProps) {
+function PendingDialogs({
+  profileId,
+  pendingAction,
+  pendingMove,
+  pendingProjectMove,
+  onCloseAction,
+  onCloseMove,
+  onCloseProjectMove,
+}: PendingDialogsProps) {
   return (
     <>
       {pendingAction === null ? null : (
@@ -366,6 +408,15 @@ function PendingDialogs({ profileId, pendingAction, pendingMove, onCloseAction, 
           session={pendingMove.session}
           destination={pendingMove.destination}
           onClose={onCloseMove}
+        />
+      )}
+      {pendingProjectMove === null ? null : (
+        <MoveProjectDialog
+          profileId={profileId}
+          cwd={pendingProjectMove.cwd}
+          sessions={pendingProjectMove.sessions}
+          destination={pendingProjectMove.destination}
+          onClose={onCloseProjectMove}
         />
       )}
     </>

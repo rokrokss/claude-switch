@@ -1,4 +1,5 @@
-import type { MovePlan, SessionAction } from '@/lib/types'
+import type { MovePlan, Session, SessionAction } from '@/lib/types'
+import type { PlannedSessionMove, ProjectMoveResult } from '../lib/project-move'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
@@ -11,6 +12,7 @@ import {
   repairSessions,
   restoreSession,
 } from '@/lib/commands'
+import { extractErrorKind, extractErrorMessage } from '@/lib/extract-error-message'
 import { queryKeys } from '@/lib/query/keys'
 import { retryUnlessNotInstalled } from '@/lib/query/retry'
 
@@ -127,6 +129,116 @@ export function useMoveSession(profileId: string) {
   return useMutation({
     mutationFn: ({ sessionId, destinationId, replaceNewer, quitApps }: MoveInput) =>
       moveSession(profileId, sessionId, destinationId, replaceNewer, quitApps),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions.all })
+    },
+  })
+}
+
+/**
+ * What a project move is asked to do.
+ */
+type ProjectMoveInput = {
+  /**
+   * The sessions to move, in turn.
+   */
+  sessions: ReadonlyArray<Session>
+  /**
+   * The profile to move them to — a managed profile's id, or `default:<app>`.
+   */
+  destinationId: string
+  /**
+   * Replace copies at the destination that were used more recently.
+   */
+  replaceNewer: boolean
+  /**
+   * Quit the desktop apps in the way first.
+   */
+  quitApps: boolean
+}
+
+/**
+ * What moving each of `sessions`, a project of a profile's, to
+ * `destinationId` would do. The sessions are planned one at a time, as each
+ * plan reads every profile's sessions (and a Codex plan starts both homes'
+ * app-servers); a session that can't move, or whose plan fails, comes back
+ * with why. Looked up again on window focus only while something the user
+ * may clear meanwhile stands in a session's way, and not at all while
+ * `paused` — while the sessions are moving, as a plan would race the moves.
+ */
+export function useProjectMovePlans(
+  profileId: string,
+  sessions: ReadonlyArray<Session>,
+  destinationId: string,
+  paused: boolean,
+) {
+  return useQuery({
+    queryKey: queryKeys.projectMovePlan(
+      profileId,
+      sessions.map((session) => session.id),
+      destinationId,
+    ),
+    queryFn: async () => {
+      const planned: Array<PlannedSessionMove> = []
+      for (const session of sessions) {
+        planned.push(await planOne(profileId, session, destinationId))
+      }
+      return planned
+    },
+    enabled: !paused,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: (query) =>
+      query.state.data?.some((item) => 'plan' in item && waitsOnUser(item.plan)) ? 'always' : false,
+    retry: retryUnlessNotInstalled,
+  })
+}
+
+/**
+ * What moving `session` of profile `profileId` to `destinationId` would do,
+ * or why it can't move. A missing tool fails the whole lookup, as no session
+ * of the project could move.
+ */
+async function planOne(profileId: string, session: Session, destinationId: string): Promise<PlannedSessionMove> {
+  if (session.unmovableReason !== null) {
+    return { session, failure: session.unmovableReason }
+  }
+  try {
+    return { session, plan: await planSessionMove(profileId, session.id, destinationId) }
+  } catch (error) {
+    if (extractErrorKind(error) === 'NotInstalled') {
+      throw error
+    }
+    return { session, failure: extractErrorMessage(error) }
+  }
+}
+
+/**
+ * Moves a project's sessions of a profile to another profile, one at a time,
+ * as each move writes the destination's memory and desktop records. A move
+ * that fails is noted with why and the rest go on, so the result says what
+ * moved and what didn't. Every profile's list is refetched once afterwards.
+ */
+export function useMoveProject(profileId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ sessions, destinationId, replaceNewer, quitApps }: ProjectMoveInput) => {
+      const result: ProjectMoveResult = { moved: 0, failed: [], memoryConflicts: [] }
+      const conflicts = new Set<string>()
+      for (const session of sessions) {
+        try {
+          const report = await moveSession(profileId, session.id, destinationId, replaceNewer, quitApps)
+          result.moved += 1
+          for (const conflict of report.memoryConflicts) {
+            conflicts.add(conflict)
+          }
+        } catch (error) {
+          result.failed.push({ session, reason: extractErrorMessage(error) })
+        }
+      }
+      result.memoryConflicts = [...conflicts]
+      return result
+    },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.sessions.all })
     },
