@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.5.0 (2026-12-04)
+
+
+### Added
+
+* **sessions:** Move all in the Sessions toolbar moves every active session of a profile to another profile at once. The dialog says how many move, which stay and why, and which desktop apps quit first, and counts the sessions off as they move
+
+### Fixed
+
+* **sessions:** Move project works out what moves much faster, planning all of a project's sessions in one pass
+
 ## 2.4.0 (2026-12-02)
 
 
