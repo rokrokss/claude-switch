@@ -7,13 +7,14 @@ import { Suspense, useState } from 'react'
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/design/ui/tabs'
 import { appFromEntry, entryId, useSidebarEntries } from '@/features/profiles/api/use-sidebar-entries'
+import { shortenHomePath } from '@/features/profiles/components/shorten-home-path'
 import { appSpecs } from '@/lib/app-registry'
 
 import { useSessions } from '../api/use-sessions'
 import { sessionCount } from '../lib/session-count'
 import { emptyTabCopy, sessionsView } from '../lib/sessions-view'
+import { BulkMoveDialog } from './bulk-move-dialog'
 import { ConfirmSessionActionDialog } from './confirm-session-action-dialog'
-import { MoveProjectDialog } from './move-project-dialog'
 import { MoveSessionDialog } from './move-session-dialog'
 import { RefreshFailedNote } from './refresh-failed-note'
 import { RepairBanner } from './repair-banner'
@@ -62,16 +63,16 @@ type PendingMove = {
 }
 
 /**
- * A project move the user asked for from a row, waiting on their
- * confirmation.
+ * A move of many sessions the user asked for — a project's, from a row, or
+ * every active one, from the toolbar — waiting on their confirmation.
  */
-type PendingProjectMove = {
+type PendingBulkMove = {
   /**
-   * The folder the sessions work in.
+   * The question the dialog asks.
    */
-  cwd: string
+  title: string
   /**
-   * The project's active sessions.
+   * The sessions to move.
    */
   sessions: Array<Session>
   /**
@@ -146,9 +147,9 @@ type PendingDialogsProps = {
    */
   pendingMove: PendingMove | null
   /**
-   * The project move waiting on confirmation, if any.
+   * The bulk move waiting on confirmation, if any.
    */
-  pendingProjectMove: PendingProjectMove | null
+  pendingBulkMove: PendingBulkMove | null
   /**
    * Drops the pending action.
    */
@@ -158,9 +159,9 @@ type PendingDialogsProps = {
    */
   onCloseMove: () => void
   /**
-   * Drops the pending project move.
+   * Drops the pending bulk move.
    */
-  onCloseProjectMove: () => void
+  onCloseBulkMove: () => void
 }
 
 type TabLabelProps = {
@@ -225,7 +226,8 @@ const directionLabels: Record<SortDirection, string> = {
  * beside the details, or the room under them — and only the rows scroll.
  *
  * An active session's row offers Move, a menu of the app's other profiles
- * (Default included); picking one asks to confirm the move. While some
+ * (Default included); picking one asks to confirm the move. On the Active
+ * tab, Move all in the toolbar offers the same menu for every active session. While some
  * sessions need repair, a banner heads the Active tab offering to repair them.
  * A refresh that fails leaves the last list on screen under a quiet note
  * with a Retry.
@@ -242,13 +244,14 @@ export function SessionsPanel({ profileId, app }: Props) {
   const [direction, setDirection] = useState<SortDirection>('desc')
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
   const [pendingMove, setPendingMove] = useState<PendingMove | null>(null)
-  const [pendingProjectMove, setPendingProjectMove] = useState<PendingProjectMove | null>(null)
+  const [pendingBulkMove, setPendingBulkMove] = useState<PendingBulkMove | null>(null)
   const { moveTargets, profileLabel } = useMoveTargets(profileId, app)
   const view = sessionsView(
     { sessions: sessionsQuery.data?.sessions, isError: sessionsQuery.isError, error: sessionsQuery.error },
     { tab, kindChoice, query, direction },
   )
   const empty = emptyTabCopy(tab, app)
+  const activeSessions = (sessionsQuery.data?.sessions ?? []).filter((session) => !session.archived)
   const retry = () => {
     void sessionsQuery.refetch()
   }
@@ -268,6 +271,14 @@ export function SessionsPanel({ profileId, app }: Props) {
         onQueryChange={setQuery}
         onKindChange={setKindChoice}
         onDirectionChange={setDirection}
+        moveAllTargets={tab === 'active' && activeSessions.length > 0 ? moveTargets : []}
+        onMoveAll={(destination) =>
+          setPendingBulkMove({
+            title: `Move ${profileLabel}'s ${sessionCount(activeSessions.length)} to ${destination.label}?`,
+            sessions: activeSessions,
+            destination,
+          })
+        }
       />
       {/* One content slot, for whichever tab is open: the rows below the
           controls are the same list either way, filtered by the tab. Keyed
@@ -297,7 +308,13 @@ export function SessionsPanel({ profileId, app }: Props) {
           onClearSearch={() => setQuery('')}
           onAction={(session, action) => setPendingAction({ session, action })}
           onMove={(session, destination) => setPendingMove({ session, destination })}
-          onMoveProject={(cwd, sessions, destination) => setPendingProjectMove({ cwd, sessions, destination })}
+          onMoveProject={(cwd, sessions, destination) =>
+            setPendingBulkMove({
+              title: `Move ${sessionCount(sessions.length)} in ${shortenHomePath(cwd)} to ${destination.label}?`,
+              sessions,
+              destination,
+            })
+          }
         />
       </TabsContent>
       {view.footerShown ? <ListFooter shown={view.visible.length} total={view.tabTotal} direction={direction} /> : null}
@@ -305,10 +322,10 @@ export function SessionsPanel({ profileId, app }: Props) {
         profileId={profileId}
         pendingAction={pendingAction}
         pendingMove={pendingMove}
-        pendingProjectMove={pendingProjectMove}
+        pendingBulkMove={pendingBulkMove}
         onCloseAction={() => setPendingAction(null)}
         onCloseMove={() => setPendingMove(null)}
-        onCloseProjectMove={() => setPendingProjectMove(null)}
+        onCloseBulkMove={() => setPendingBulkMove(null)}
       />
     </Tabs>
   )
@@ -380,17 +397,17 @@ function TabNotices({
 }
 
 /**
- * The confirm dialogs for an action, a move or a project move asked for from
- * a row.
+ * The confirm dialogs for an action or a move asked for from a row, and for
+ * a bulk move.
  */
 function PendingDialogs({
   profileId,
   pendingAction,
   pendingMove,
-  pendingProjectMove,
+  pendingBulkMove,
   onCloseAction,
   onCloseMove,
-  onCloseProjectMove,
+  onCloseBulkMove,
 }: PendingDialogsProps) {
   return (
     <>
@@ -410,13 +427,13 @@ function PendingDialogs({
           onClose={onCloseMove}
         />
       )}
-      {pendingProjectMove === null ? null : (
-        <MoveProjectDialog
+      {pendingBulkMove === null ? null : (
+        <BulkMoveDialog
           profileId={profileId}
-          cwd={pendingProjectMove.cwd}
-          sessions={pendingProjectMove.sessions}
-          destination={pendingProjectMove.destination}
-          onClose={onCloseProjectMove}
+          title={pendingBulkMove.title}
+          sessions={pendingBulkMove.sessions}
+          destination={pendingBulkMove.destination}
+          onClose={onCloseBulkMove}
         />
       )}
     </>

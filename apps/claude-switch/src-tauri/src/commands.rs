@@ -18,7 +18,7 @@ use crate::paths::{
 };
 use crate::profiles::{self, Profile, ProfilePatch, ProfilePaths, Surface, Surfaces};
 use crate::sessions::{
-    self, ActionCheck, MovePlan, MoveReport, RepairReport, SessionAction, SessionList,
+    self, ActionCheck, MovePlan, MoveReport, PlannedMove, RepairReport, SessionAction, SessionList,
 };
 use crate::usage::{
     self,
@@ -1066,6 +1066,19 @@ pub async fn plan_session_move(
     destination_id: String,
 ) -> AppResult<MovePlan> {
     sessions::actions::plan_move(&profile_id, &session_id, &destination_id).await
+}
+
+/// What moving each of sessions `session_ids` of profile `profile_id` (or
+/// `default:<app>`) to profile `destination_id` would do, without doing any
+/// of it: its plan, or why it can't be planned. Async, as it reads every
+/// profile's sessions on a blocking thread, once for all of them.
+#[tauri::command]
+pub async fn plan_session_moves(
+    profile_id: String,
+    session_ids: Vec<String>,
+    destination_id: String,
+) -> AppResult<Vec<PlannedMove>> {
+    sessions::actions::plan_moves(&profile_id, session_ids, &destination_id).await
 }
 
 /// Move session `session_id` of profile `profile_id` (or `default:<app>`) to

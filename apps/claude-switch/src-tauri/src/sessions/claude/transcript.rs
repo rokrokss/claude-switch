@@ -17,13 +17,14 @@ use std::hash::Hasher;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::value::RawValue;
+
+use crate::sessions::parallel;
 
 /// What the Sessions list needs to know about one transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,9 +56,6 @@ pub struct TranscriptSummary {
 
 /// How much of the first prompt a summary keeps.
 const FIRST_PROMPT_MAX_CHARS: usize = 200;
-
-/// Transcripts read at once on a scan.
-const SCAN_THREADS: usize = 8;
 
 /// A line is only decoded if it contains one of these: every record read here
 /// carries one, and decoding the rest (tool output, file snapshots) is most of
@@ -243,21 +241,7 @@ pub fn scan_projects(config_dir: &Path) -> Vec<TranscriptSummary> {
 /// once: a config dir's first scan reads gigabytes, and decoding the records
 /// is what takes the time.
 fn summarize_all(paths: &[PathBuf]) -> Vec<Option<TranscriptSummary>> {
-    let next = AtomicUsize::new(0);
-    let results = Mutex::new(vec![None; paths.len()]);
-    std::thread::scope(|scope| {
-        for _ in 0..SCAN_THREADS.min(paths.len()) {
-            scope.spawn(|| loop {
-                let index = next.fetch_add(1, Ordering::Relaxed);
-                let Some(path) = paths.get(index) else {
-                    break;
-                };
-                let summary = cached_summary(path);
-                results.lock().unwrap_or_else(PoisonError::into_inner)[index] = summary;
-            });
-        }
-    });
-    results.into_inner().unwrap_or_else(PoisonError::into_inner)
+    parallel::map(paths, |path| cached_summary(path))
 }
 
 /// The files and folders that make up `summary`'s session in `config_dir`,

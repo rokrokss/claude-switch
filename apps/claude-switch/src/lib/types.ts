@@ -777,6 +777,25 @@ export type MovePlan = {
 }
 
 /**
+ * What planning one session of a batch found: what moving it would do, or
+ * why it couldn't be planned.
+ */
+export type PlannedMove = {
+  /**
+   * The session planned.
+   */
+  sessionId: string
+  /**
+   * What moving it would do; `null` when it couldn't be planned.
+   */
+  plan: MovePlan | null
+  /**
+   * Why it couldn't be planned; `null` when it was.
+   */
+  failure: string | null
+}
+
+/**
  * What a move did that the user should hear about.
  */
 export type MoveReport = {

@@ -13,6 +13,7 @@ import {
   loadAppState,
   moveSession,
   planSessionMove,
+  planSessionMoves,
 } from '@/lib/commands'
 import { defaultSettings } from '@/lib/settings'
 import { makeRetryingClient, renderWithQuery } from '@/test/render-with-query'
@@ -28,6 +29,7 @@ vi.mock('@/lib/commands', () => ({
   loadAppState: vi.fn(),
   moveSession: vi.fn(),
   planSessionMove: vi.fn(),
+  planSessionMoves: vi.fn(),
   repairSessions: vi.fn(),
   restoreSession: vi.fn(),
   updateAppState: vi.fn(),
@@ -148,6 +150,7 @@ beforeEach(() => {
     appsToQuit: [],
     notes: [],
   })
+  vi.mocked(planSessionMoves).mockReset().mockResolvedValue([])
 })
 
 /**
@@ -463,9 +466,32 @@ describe('SessionsPanel', () => {
     await user.click(within(row('Refactor the parser')).getByRole('button', { name: 'Move project' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Personal' }))
     await screen.findByRole('dialog', { name: 'Move 2 sessions in /work/app to Personal?' })
-    await waitFor(() => expect(planSessionMove).toHaveBeenCalledTimes(2))
-    expect(planSessionMove).toHaveBeenCalledWith('p1', 'a', 'p2')
-    expect(planSessionMove).toHaveBeenCalledWith('p1', 'b', 'p2')
+    await waitFor(() => expect(planSessionMoves).toHaveBeenCalledOnce())
+    expect(planSessionMoves).toHaveBeenCalledWith('p1', ['a', 'b'], 'p2')
+  })
+
+  it('moves every active session of the profile, search or no search, picked from the toolbar', async () => {
+    mockSessions([
+      makeSession({ id: 'a', title: 'Refactor the parser', cwd: '/work/app' }),
+      makeSession({ id: 'b', title: 'Fix the build', cwd: '/work/other' }),
+      makeSession({ id: 'c', title: 'Old parser work', cwd: '/work/app', archived: true }),
+    ])
+    const { user } = await renderPanel()
+    await user.type(screen.getByRole('searchbox'), 'parser')
+    await user.click(screen.getByRole('button', { name: 'Move all' }))
+    const targets = (await screen.findAllByRole('menuitem')).map((item) => item.textContent)
+    expect(targets).toEqual(['Claude', 'Personal'])
+    await user.click(screen.getByRole('menuitem', { name: 'Personal' }))
+    await screen.findByRole('dialog', { name: "Move Work's 2 sessions to Personal?" })
+    await waitFor(() => expect(planSessionMoves).toHaveBeenCalledWith('p1', ['a', 'b'], 'p2'))
+  })
+
+  it('offers no move of everything on the Archived tab', async () => {
+    mockSessions(mixed)
+    const { user } = await renderPanel()
+    expect(screen.getByRole('button', { name: 'Move all' })).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: /Archived/ }))
+    expect(screen.queryByRole('button', { name: 'Move all' })).toBeNull()
   })
 
   it('offers no move when the app has no other profile', async () => {
@@ -473,5 +499,6 @@ describe('SessionsPanel', () => {
     mockSessions(mixed)
     await renderPanel()
     expect(within(row('Plan the launch')).queryByRole('button', { name: 'Move' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Move all' })).toBeNull()
   })
 })
