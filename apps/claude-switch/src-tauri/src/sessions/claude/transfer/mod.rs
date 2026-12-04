@@ -8,7 +8,7 @@
 //! session at the source, so Restore there undoes it. A move that fails part
 //! way takes back what it put at the destination.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::archive::{self, Target};
@@ -16,7 +16,7 @@ use super::copy::compare;
 use super::desktop::{current_account_dir, read_records, record_account, DesktopRecord};
 use super::live::LiveHolder;
 use super::memory::merge_copies;
-use super::ownership::{owned_by, HeldTranscript, Owned};
+use super::ownership::{owned_by, HeldTranscript, HomeScan, Owned};
 use super::transcript::{bundle_paths, TranscriptSummary};
 use crate::app_kind::AppKind;
 use crate::error::{AppError, AppResult};
@@ -24,7 +24,7 @@ use crate::sessions::actions::{AppToQuit, SessionAction};
 use crate::sessions::instance::{desktop_pid, running_again, running_desktop_pid};
 use crate::sessions::list::{home_scans, live_anywhere, unmovable_reason, SessionState};
 use crate::sessions::move_plan::{DesktopAction, ItemAction, MovePlan, MoveReport, PlannedItem};
-use crate::sessions::Home;
+use crate::sessions::{parallel, Home};
 use chrono::{DateTime, Utc};
 
 mod execute;
@@ -116,6 +116,52 @@ pub fn plan(
     session_id: &str,
     ps_output: &str,
 ) -> AppResult<Prepared> {
+    refuse_other(source, destination)?;
+    let scans = home_scans(homes);
+    let live = live_anywhere(homes, ps_output);
+    plan_scanned(
+        source,
+        destination,
+        homes,
+        &scans,
+        &live,
+        session_id,
+        ps_output,
+    )
+}
+
+/// The plan of moving each of `session_ids` of `source` to `destination`,
+/// both of `homes`, in their order, given the output of `ps -ax -o
+/// pid=,command=`: its plan, or why it can't be planned. What every home
+/// holds is read once, for all of them, as a profile's sessions can number in
+/// the hundreds.
+pub fn plan_each(
+    source: &Home,
+    destination: &Home,
+    homes: &[Home],
+    session_ids: &[String],
+    ps_output: &str,
+) -> AppResult<Vec<AppResult<MovePlan>>> {
+    refuse_other(source, destination)?;
+    let scans = home_scans(homes);
+    let live = live_anywhere(homes, ps_output);
+    Ok(parallel::map(session_ids, |session_id| {
+        plan_scanned(
+            source,
+            destination,
+            homes,
+            &scans,
+            &live,
+            session_id,
+            ps_output,
+        )
+        .map(|prepared| prepared.plan)
+    }))
+}
+
+/// Refuse a move from `source` to `destination` that isn't between two
+/// Claude profiles.
+fn refuse_other(source: &Home, destination: &Home) -> AppResult<()> {
     if destination.app != source.app || source.app != AppKind::Claude {
         return Err(AppError::Validation(format!(
             "{} isn't a Claude profile",
@@ -128,9 +174,21 @@ pub fn plan(
             source.label
         )));
     }
-    let scans = home_scans(homes);
-    let live = live_anywhere(homes, ps_output);
-    let owned = owned_by(&source.id, &scans)
+    Ok(())
+}
+
+/// [`plan`], given what every home holds, `scans`, and the sessions `live` in
+/// any of them.
+fn plan_scanned(
+    source: &Home,
+    destination: &Home,
+    homes: &[Home],
+    scans: &[HomeScan],
+    live: &HashMap<String, LiveHolder>,
+    session_id: &str,
+    ps_output: &str,
+) -> AppResult<Prepared> {
+    let owned = owned_by(&source.id, scans)
         .into_iter()
         .find(|owned| owned.session_id == session_id)
         .ok_or_else(|| {
@@ -141,8 +199,8 @@ pub fn plan(
         })?;
     let archive = archive::check_scanned(
         source,
-        &scans,
-        &live,
+        scans,
+        live,
         session_id,
         SessionAction::Archive,
         ps_output,

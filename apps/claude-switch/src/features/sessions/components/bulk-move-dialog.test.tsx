@@ -5,16 +5,16 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ToastProvider } from '@/design'
-import { moveSession, planSessionMove } from '@/lib/commands'
+import { moveSession, planSessionMoves } from '@/lib/commands'
 import { queryKeys } from '@/lib/query/keys'
 import { renderWithQuery } from '@/test/render-with-query'
 
 import { makeSession } from '../test/make-session'
-import { MoveProjectDialog } from './move-project-dialog'
+import { BulkMoveDialog } from './bulk-move-dialog'
 
 vi.mock('@/lib/commands', () => ({
   moveSession: vi.fn(),
-  planSessionMove: vi.fn(),
+  planSessionMoves: vi.fn(),
 }))
 
 /**
@@ -27,20 +27,26 @@ const project: Array<Session> = [
 ]
 
 /**
- * Makes each session's plan resolve with a move of one file, overridden for
- * the sessions in `overrides`.
+ * Makes each session's plan a move of one file, overridden for the sessions
+ * in `overrides`.
  */
 function mockPlans(overrides: Record<string, Partial<MovePlan>> = {}) {
-  vi.mocked(planSessionMove).mockImplementation(async (_profileId, sessionId) => ({
-    summary: 'Moves 1 file from Work to Personal',
-    items: [],
-    destinationNewer: false,
-    desktop: 'add',
-    blockers: [],
-    appsToQuit: [],
-    notes: [],
-    ...overrides[sessionId],
-  }))
+  vi.mocked(planSessionMoves).mockImplementation(async (_profileId, sessionIds) =>
+    sessionIds.map((sessionId) => ({
+      sessionId,
+      plan: {
+        summary: 'Moves 1 file from Work to Personal',
+        items: [],
+        destinationNewer: false,
+        desktop: 'add',
+        blockers: [],
+        appsToQuit: [],
+        notes: [],
+        ...overrides[sessionId],
+      },
+      failure: null,
+    })),
+  )
 }
 
 /**
@@ -51,9 +57,9 @@ function renderDialog() {
   const user = userEvent.setup()
   const result = renderWithQuery(
     <ToastProvider>
-      <MoveProjectDialog
+      <BulkMoveDialog
         profileId="work"
-        cwd="/Users/me/app"
+        title="Move 3 sessions in ~/app to Personal?"
         sessions={project}
         destination={{ id: 'personal', label: 'Personal' }}
         onClose={onClose}
@@ -64,11 +70,11 @@ function renderDialog() {
 }
 
 beforeEach(() => {
-  vi.mocked(planSessionMove).mockReset()
+  vi.mocked(planSessionMoves).mockReset()
   vi.mocked(moveSession).mockReset().mockResolvedValue({ memoryConflicts: [] })
 })
 
-describe('MoveProjectDialog', () => {
+describe('BulkMoveDialog', () => {
   it('moves every session that can, one at a time, and leaves the rest', async () => {
     mockPlans()
     const { user, onClose, client } = renderDialog()
@@ -76,7 +82,8 @@ describe('MoveProjectDialog', () => {
     const invalidate = vi.spyOn(client, 'invalidateQueries')
     expect(await screen.findByText('2 sessions move to Personal, 1 stay here.')).toBeInTheDocument()
     expect(screen.getByText('Transcript deleted')).toBeInTheDocument()
-    expect(planSessionMove).toHaveBeenCalledTimes(2)
+    expect(planSessionMoves).toHaveBeenCalledOnce()
+    expect(planSessionMoves).toHaveBeenCalledWith('work', ['a', 'b'], 'personal')
     await user.click(screen.getByRole('button', { name: /^Move 2/ }))
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
     expect(vi.mocked(moveSession).mock.calls).toEqual([
@@ -136,13 +143,23 @@ describe('MoveProjectDialog', () => {
     )
     const { user, onClose } = renderDialog()
     await user.click(await screen.findByRole('button', { name: /^Move 2/ }))
-    expect(await screen.findByRole('button', { name: 'Moving…' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Moving 1 of 2…' })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Cancel/ })).toBeDisabled()
     await user.keyboard('{Escape}')
     expect(onClose).not.toHaveBeenCalled()
     finishFirst({ memoryConflicts: [] })
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
     expect(moveSession).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves a session whose plan failed, and says why', async () => {
+    vi.mocked(planSessionMoves).mockResolvedValue([
+      { sessionId: 'a', plan: null, failure: 'session a not found in Work' },
+      { sessionId: 'b', plan: null, failure: 'session b not found in Work' },
+    ])
+    renderDialog()
+    expect(await screen.findByText('None of these sessions can move right now.')).toBeInTheDocument()
+    expect(screen.getByText('session a not found in Work')).toBeInTheDocument()
   })
 
   it('offers no way to go ahead when nothing can move', async () => {

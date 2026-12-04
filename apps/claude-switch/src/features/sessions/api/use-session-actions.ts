@@ -1,4 +1,4 @@
-import type { MovePlan, Session, SessionAction } from '@/lib/types'
+import type { MovePlan, PlannedMove, Session, SessionAction } from '@/lib/types'
 import type { PlannedSessionMove, ProjectMoveResult } from '../lib/project-move'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -9,10 +9,11 @@ import {
   checkSessionRepair,
   moveSession,
   planSessionMove,
+  planSessionMoves,
   repairSessions,
   restoreSession,
 } from '@/lib/commands'
-import { extractErrorKind, extractErrorMessage } from '@/lib/extract-error-message'
+import { extractErrorMessage } from '@/lib/extract-error-message'
 import { queryKeys } from '@/lib/query/keys'
 import { retryUnlessNotInstalled } from '@/lib/query/retry'
 
@@ -136,9 +137,9 @@ export function useMoveSession(profileId: string) {
 }
 
 /**
- * What a project move is asked to do.
+ * What a bulk move is asked to do.
  */
-type ProjectMoveInput = {
+type BulkMoveInput = {
   /**
    * The sessions to move, in turn.
    */
@@ -155,35 +156,38 @@ type ProjectMoveInput = {
    * Quit the desktop apps in the way first.
    */
   quitApps: boolean
+  /**
+   * Called with how many sessions are done, moved or not, after each.
+   */
+  onProgress: (done: number) => void
 }
 
 /**
- * What moving each of `sessions`, a project of a profile's, to
- * `destinationId` would do. The sessions are planned one at a time, as each
- * plan reads every profile's sessions (and a Codex plan starts both homes'
- * app-servers); a session that can't move, or whose plan fails, comes back
- * with why. Looked up again on window focus only while something the user
- * may clear meanwhile stands in a session's way, and not at all while
- * `paused` — while the sessions are moving, as a plan would race the moves.
+ * What moving each of `sessions`, some of a profile's, to `destinationId`
+ * would do, planned in one call that reads every profile's sessions once. A
+ * session that can't move, or whose plan fails, comes back with why; a
+ * missing tool fails the whole lookup, as none of them could move. Looked up
+ * again on window focus only while something the user may clear meanwhile
+ * stands in a session's way, and not at all while `paused` — while the
+ * sessions are moving, as a plan would race the moves.
  */
-export function useProjectMovePlans(
+export function useBulkMovePlans(
   profileId: string,
   sessions: ReadonlyArray<Session>,
   destinationId: string,
   paused: boolean,
 ) {
   return useQuery({
-    queryKey: queryKeys.projectMovePlan(
+    queryKey: queryKeys.bulkMovePlan(
       profileId,
       sessions.map((session) => session.id),
       destinationId,
     ),
     queryFn: async () => {
-      const planned: Array<PlannedSessionMove> = []
-      for (const session of sessions) {
-        planned.push(await planOne(profileId, session, destinationId))
-      }
-      return planned
+      const movable = sessions.filter((session) => session.unmovableReason === null).map((session) => session.id)
+      const planned = movable.length === 0 ? [] : await planSessionMoves(profileId, movable, destinationId)
+      const byId = new Map(planned.map((item) => [item.sessionId, item]))
+      return sessions.map((session) => plannedMove(session, byId.get(session.id)))
     },
     enabled: !paused,
     staleTime: 0,
@@ -195,37 +199,29 @@ export function useProjectMovePlans(
 }
 
 /**
- * What moving `session` of profile `profileId` to `destinationId` would do,
- * or why it can't move. A missing tool fails the whole lookup, as no session
- * of the project could move.
+ * What planning `session` found, `planned` being what the batch said of it:
+ * absent when it wasn't asked, as it can't move.
  */
-async function planOne(profileId: string, session: Session, destinationId: string): Promise<PlannedSessionMove> {
-  if (session.unmovableReason !== null) {
-    return { session, failure: session.unmovableReason }
+function plannedMove(session: Session, planned: PlannedMove | undefined): PlannedSessionMove {
+  if (planned?.plan) {
+    return { session, plan: planned.plan }
   }
-  try {
-    return { session, plan: await planSessionMove(profileId, session.id, destinationId) }
-  } catch (error) {
-    if (extractErrorKind(error) === 'NotInstalled') {
-      throw error
-    }
-    return { session, failure: extractErrorMessage(error) }
-  }
+  return { session, failure: session.unmovableReason ?? planned?.failure ?? 'Not planned' }
 }
 
 /**
- * Moves a project's sessions of a profile to another profile, one at a time,
- * as each move writes the destination's memory and desktop records. A move
- * that fails is noted with why and the rest go on, so the result says what
- * moved and what didn't. Every profile's list is refetched once afterwards.
+ * Moves some of a profile's sessions to another profile, one at a time, as
+ * each move writes the destination's memory and desktop records. A move that
+ * fails is noted with why and the rest go on, so the result says what moved
+ * and what didn't. Every profile's list is refetched once afterwards.
  */
-export function useMoveProject(profileId: string) {
+export function useBulkMove(profileId: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async ({ sessions, destinationId, replaceNewer, quitApps }: ProjectMoveInput) => {
+    mutationFn: async ({ sessions, destinationId, replaceNewer, quitApps, onProgress }: BulkMoveInput) => {
       const result: ProjectMoveResult = { moved: 0, failed: [], memoryConflicts: [] }
       const conflicts = new Set<string>()
-      for (const session of sessions) {
+      for (const [index, session] of sessions.entries()) {
         try {
           const report = await moveSession(profileId, session.id, destinationId, replaceNewer, quitApps)
           result.moved += 1
@@ -235,6 +231,7 @@ export function useMoveProject(profileId: string) {
         } catch (error) {
           result.failed.push({ session, reason: extractErrorMessage(error) })
         }
+        onProgress(index + 1)
       }
       result.memoryConflicts = [...conflicts]
       return result

@@ -5,9 +5,8 @@ import type { MoveTarget } from './move-session-dialog'
 import { useState } from 'react'
 
 import { Button, Dialog, Kbd, useToast } from '@/design'
-import { shortenHomePath } from '@/features/profiles/components/shorten-home-path'
 
-import { useMoveProject, useProjectMovePlans } from '../api/use-session-actions'
+import { useBulkMove, useBulkMovePlans } from '../api/use-session-actions'
 import { projectMoveSummary, projectMoveToast } from '../lib/project-move'
 import { sessionCount } from '../lib/session-count'
 import { PrimaryAction } from './confirm-session-action-dialog'
@@ -21,11 +20,11 @@ type Props = {
    */
   profileId: string
   /**
-   * The folder the sessions work in.
+   * The question the dialog asks, naming what moves where.
    */
-  cwd: string
+  title: string
   /**
-   * The project's active sessions.
+   * The sessions to move: a project's, or all the profile's active ones.
    */
   sessions: Array<Session>
   /**
@@ -58,19 +57,21 @@ type SummaryDetailsProps = {
 }
 
 /**
- * Moves every active session of a project — the sessions working in one
- * folder — to another profile, after showing what would happen: how many
- * move, which stay and why, and the apps that quit first. Newer copies at the
+ * Moves many of a profile's sessions to another profile — a project's, the
+ * sessions working in one folder, or all its active ones — after showing what
+ * would happen: how many move, which stay and why, and the apps that quit
+ * first. Newer copies at the
  * destination are only replaced once the user ticks the box; until then
  * those sessions stay. The sessions move one at a time, and one that fails
- * doesn't stop the rest; the dialog can't be closed until they're done, then
- * a toast says what moved and what didn't.
+ * doesn't stop the rest; the dialog counts them off and can't be closed until
+ * they're done, then a toast says what moved and what didn't.
  */
-export function MoveProjectDialog({ profileId, cwd, sessions, destination, onClose }: Props) {
-  const move = useMoveProject(profileId)
-  const plansQuery = useProjectMovePlans(profileId, sessions, destination.id, move.isPending)
+export function BulkMoveDialog({ profileId, title, sessions, destination, onClose }: Props) {
+  const move = useBulkMove(profileId)
+  const plansQuery = useBulkMovePlans(profileId, sessions, destination.id, move.isPending)
   const toast = useToast()
   const [replaceNewer, setReplaceNewer] = useState(false)
+  const [done, setDone] = useState(0)
 
   const summary =
     plansQuery.data === undefined ? undefined : projectMoveSummary(plansQuery.data, replaceNewer, destination.label)
@@ -83,7 +84,13 @@ export function MoveProjectDialog({ profileId, cwd, sessions, destination, onClo
       return
     }
     move.mutate(
-      { sessions: ready, destinationId: destination.id, replaceNewer, quitApps: appsToQuit.length > 0 },
+      {
+        sessions: ready,
+        destinationId: destination.id,
+        replaceNewer,
+        quitApps: appsToQuit.length > 0,
+        onProgress: setDone,
+      },
       {
         onSuccess: (result) => {
           const notice = projectMoveToast(result, summary.skipped.length, destination.label)
@@ -105,7 +112,7 @@ export function MoveProjectDialog({ profileId, cwd, sessions, destination, onClo
   return (
     <Dialog
       open
-      title={`Move ${sessionCount(sessions.length)} in ${shortenHomePath(cwd)} to ${destination.label}?`}
+      title={title}
       description="They're archived here afterwards. Restore them here any time."
       onClose={handleClose}
       onSubmit={handleConfirm}
@@ -116,7 +123,11 @@ export function MoveProjectDialog({ profileId, cwd, sessions, destination, onClo
           </Button>
           <PrimaryAction
             disabled={!canConfirm}
-            label={moveLabel(appsToQuit, ready.length, move.isPending)}
+            label={
+              move.isPending
+                ? `Moving ${Math.min(done + 1, ready.length)} of ${ready.length}…`
+                : moveLabel(appsToQuit, ready.length)
+            }
             blocker={null}
             onConfirm={handleConfirm}
           />
@@ -143,10 +154,7 @@ export function MoveProjectDialog({ profileId, cwd, sessions, destination, onClo
  * The confirm button's label: how many move, and the apps that quit first.
  * Two apps to quit read as "both", as on the single move.
  */
-function moveLabel(appsToQuit: ReadonlyArray<AppToQuit>, count: number, moving: boolean) {
-  if (moving) {
-    return 'Moving…'
-  }
+function moveLabel(appsToQuit: ReadonlyArray<AppToQuit>, count: number) {
   const moveCount = `move ${count}`
   if (appsToQuit.length === 0) {
     return `Move ${count}`
@@ -196,7 +204,7 @@ function SummaryDetails({ summary, replaceNewer, destinationLabel, onReplaceNewe
       {skipped.length === 0 ? null : (
         <details className="text-meta text-muted-strong">
           <summary className="cursor-pointer">Staying here</summary>
-          <ul className="mt-1 flex flex-col gap-0.5">
+          <ul className="mt-1 flex max-h-40 flex-col gap-0.5 overflow-y-auto">
             {skipped.map(({ session, reason }) => (
               <li key={session.id} className="flex justify-between gap-3">
                 <span className="min-w-0 truncate">{session.title ?? untitledSessionLabel}</span>

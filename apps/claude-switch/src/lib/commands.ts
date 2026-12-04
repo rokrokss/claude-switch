@@ -19,6 +19,7 @@ import type {
   MoveReport,
   NotificationPermission,
   PathHookOutcome,
+  PlannedMove,
   Profile,
   ProfilePatch,
   ProfilePaths,
@@ -345,6 +346,19 @@ export function restoreSession(profileId: string, sessionId: string, quitApp: bo
  */
 export function planSessionMove(profileId: string, sessionId: string, destinationId: string): Promise<MovePlan> {
   return invoke<MovePlan>('plan_session_move', { profileId, sessionId, destinationId })
+}
+
+/**
+ * What moving each of sessions `sessionIds` of profile `profileId` to profile
+ * `destinationId` would do, in order, planned in one pass. A session that
+ * can't be planned comes back with why.
+ */
+export function planSessionMoves(
+  profileId: string,
+  sessionIds: ReadonlyArray<string>,
+  destinationId: string,
+): Promise<Array<PlannedMove>> {
+  return invoke<Array<PlannedMove>>('plan_session_moves', { profileId, sessionIds, destinationId })
 }
 
 /**

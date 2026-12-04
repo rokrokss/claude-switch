@@ -1,9 +1,11 @@
 import type { SegmentedOption } from '@/design'
 import type { KindFilter, SortDirection } from '../lib/session-filters'
+import type { MoveTarget } from './move-session-dialog'
 
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Monitor, Search, Terminal } from 'lucide-react'
 
-import { Segmented, TooltipBubble } from '@/design'
+import { cn, Segmented, TooltipBubble } from '@/design'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design/ui/dropdown-menu'
 import { Input } from '@/design/ui/input'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/design/ui/tooltip'
 
@@ -37,6 +39,26 @@ type Props = {
    * Called with the order to switch to.
    */
   onDirectionChange: (direction: SortDirection) => void
+  /**
+   * The profiles every active session can be moved to at once; none hides
+   * the offer.
+   */
+  moveAllTargets: Array<MoveTarget>
+  /**
+   * Called with the profile picked to move every active session to.
+   */
+  onMoveAll: (destination: MoveTarget) => void
+}
+
+type MoveAllMenuProps = {
+  /**
+   * The profiles to offer.
+   */
+  targets: Array<MoveTarget>
+  /**
+   * Called with the profile picked.
+   */
+  onSelect: (destination: MoveTarget) => void
 }
 
 /**
@@ -76,9 +98,16 @@ const directionLabels: Record<SortDirection, string> = {
 }
 
 /**
+ * A toolbar button: compact, outlined, quiet until hovered.
+ */
+const toolbarButtonClasses =
+  'inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-[7px] border border-border bg-white text-muted outline-none transition-colors duration-(--duration-snap) ease-(--ease-natural) hover:border-border-strong hover:text-ink focus-visible:ring-2 focus-visible:ring-focus/40 dark:bg-cream-2'
+
+/**
  * The toolbar under the panel's header that narrows and orders the open tab:
  * search, the kind filter, and the last-used sort. One compact line — the
- * search takes the room left, the filter and the sort keep to icons.
+ * search takes the room left, the filter and the sort keep to icons. Where
+ * the sessions can go elsewhere, Move all offers to move every active one.
  */
 export function SessionsControls({
   kindFilterShown,
@@ -88,6 +117,8 @@ export function SessionsControls({
   onQueryChange,
   onKindChange,
   onDirectionChange,
+  moveAllTargets,
+  onMoveAll,
 }: Props) {
   const SortIcon = direction === 'desc' ? ArrowDownWideNarrow : ArrowUpNarrowWide
   return (
@@ -122,7 +153,7 @@ export function SessionsControls({
             <button
               type="button"
               aria-label={`Last used, ${directionLabels[direction].toLowerCase()}`}
-              className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[7px] border border-border bg-white text-muted outline-none transition-colors duration-(--duration-snap) ease-(--ease-natural) hover:border-border-strong hover:text-ink focus-visible:ring-2 focus-visible:ring-focus/40 dark:bg-cream-2"
+              className={cn(toolbarButtonClasses, 'w-7')}
               onClick={() => onDirectionChange(direction === 'desc' ? 'asc' : 'desc')}
             >
               <SortIcon aria-hidden className="h-3.5 w-3.5" />
@@ -133,6 +164,29 @@ export function SessionsControls({
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
+      {moveAllTargets.length === 0 ? null : <MoveAllMenu targets={moveAllTargets} onSelect={onMoveAll} />}
     </div>
+  )
+}
+
+/**
+ * Move all: a menu of the profiles every active session can move to.
+ */
+function MoveAllMenu({ targets, onSelect }: MoveAllMenuProps) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className={cn(toolbarButtonClasses, 'px-2 text-[12px]')}>
+          Move all
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-48">
+        {targets.map((target) => (
+          <DropdownMenuItem key={target.id} className="text-[12px]" onSelect={() => onSelect(target)}>
+            {target.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

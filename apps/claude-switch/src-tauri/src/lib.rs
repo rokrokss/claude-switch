@@ -213,6 +213,7 @@ pub fn run() {
             commands::archive_session,
             commands::restore_session,
             commands::plan_session_move,
+            commands::plan_session_moves,
             commands::move_session,
             commands::check_session_repair,
             commands::repair_sessions,

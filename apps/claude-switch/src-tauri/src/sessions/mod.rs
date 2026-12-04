@@ -14,6 +14,7 @@ mod home;
 mod instance;
 mod list;
 mod move_plan;
+mod parallel;
 
 use std::path::PathBuf;
 
@@ -24,7 +25,7 @@ pub use claude::repair::RepairReport;
 pub use claude::usage_owners::transcript_owners;
 pub use home::{home_for, homes_of};
 pub use list::{list_sessions, SessionList};
-pub use move_plan::{MovePlan, MoveReport};
+pub use move_plan::{MovePlan, MoveReport, PlannedMove};
 
 /// Where one profile, or one app's stock install, keeps its sessions.
 #[derive(Debug, Clone, PartialEq, Eq)]

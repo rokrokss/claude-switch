@@ -3,6 +3,7 @@
 
 use serde::Serialize;
 
+use crate::error::AppResult;
 use crate::sessions::actions::AppToQuit;
 
 /// What a move does with one of its files or folders at the destination.
@@ -65,6 +66,33 @@ pub struct MovePlan {
     pub apps_to_quit: Vec<AppToQuit>,
     /// Things worth knowing that don't stop the move.
     pub notes: Vec<String>,
+}
+
+/// What planning one of several moves found: the plan, or why there is none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedMove {
+    /// The session planned.
+    pub session_id: String,
+    /// What moving it would do, when it could be planned.
+    pub plan: Option<MovePlan>,
+    /// Why it couldn't be planned, when it couldn't.
+    pub failure: Option<String>,
+}
+
+impl PlannedMove {
+    /// Session `session_id`'s entry, from what planning its move gave.
+    pub fn of(session_id: &str, planned: AppResult<MovePlan>) -> Self {
+        let (plan, failure) = match planned {
+            Ok(plan) => (Some(plan), None),
+            Err(error) => (None, Some(error.message())),
+        };
+        PlannedMove {
+            session_id: session_id.to_string(),
+            plan,
+            failure,
+        }
+    }
 }
 
 /// What a move did that the user should hear about.

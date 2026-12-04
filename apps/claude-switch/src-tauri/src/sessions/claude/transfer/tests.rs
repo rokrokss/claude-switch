@@ -477,6 +477,33 @@ fn a_session_moves_only_to_another_profile_of_the_same_app() {
 }
 
 #[test]
+fn many_sessions_are_planned_at_once_each_with_its_own_answer() {
+    let root = tempdir().unwrap();
+    let work = home(root.path(), "Work");
+    let personal = home(root.path(), "Personal");
+    transcript(&work, "a", "2026-09-01T10:00:00Z", "/work/app");
+    transcript(&work, "b", "2026-09-01T10:00:00Z", "/work/site");
+    transcript(&personal, "b", "2026-09-02T10:00:00Z", "/work/site");
+    let homes = [work.clone(), personal.clone()];
+    let ids = ["a", "missing", "b"].map(String::from);
+
+    let plans = plan_each(&work, &personal, &homes, &ids, "").unwrap();
+
+    assert_eq!(plans.len(), 3);
+    let first = plans[0].as_ref().unwrap();
+    assert_eq!(
+        first,
+        &plan(&work, &personal, &homes, "a", "").unwrap().plan
+    );
+    assert!(matches!(plans[1], Err(AppError::NotFound(_))));
+    assert!(plans[2].as_ref().unwrap().destination_newer);
+    assert!(matches!(
+        plan_each(&work, &work, &homes, &ids, ""),
+        Err(AppError::Validation(_))
+    ));
+}
+
+#[test]
 fn the_desktop_apps_in_the_way_are_named() {
     let root = tempdir().unwrap();
     let work = home(root.path(), "Work");

@@ -19,7 +19,7 @@ use super::claude::transfer::{self, Prepared};
 use super::codex;
 use super::home::{home_for, homes_of};
 use super::instance::{desktop_label, quit_desktop, QUIT_TIMEOUT};
-use super::move_plan::{MovePlan, MoveReport};
+use super::move_plan::{MovePlan, MoveReport, PlannedMove};
 use super::Home;
 use crate::app_kind::AppKind;
 use crate::error::{AppError, AppResult};
@@ -265,6 +265,48 @@ pub async fn plan_move(
     })
     .await?;
     Ok(prepared.plan)
+}
+
+/// What moving each of sessions `session_ids` of profile `profile_id` (or
+/// `default:<app>`) to profile `destination_id` would do, in their order: its
+/// plan, or why it can't be planned. A Claude profile's homes are read once
+/// for all of them. A Codex session is planned through app-servers of its
+/// own, one session at a time. A missing tool fails the whole lookup, as
+/// none of them could move.
+pub async fn plan_moves(
+    profile_id: &str,
+    session_ids: Vec<String>,
+    destination_id: &str,
+) -> AppResult<Vec<PlannedMove>> {
+    let (source, destination, homes) = move_homes(profile_id, destination_id)?;
+    if source.app == AppKind::Codex {
+        let mut planned = Vec::with_capacity(session_ids.len());
+        for session_id in &session_ids {
+            let plan = codex::transfer::plan(&source, &destination, session_id)
+                .await
+                .map(|prepared| prepared.plan);
+            if let Err(AppError::NotInstalled(_)) = &plan {
+                return plan.map(|_| Vec::new());
+            }
+            planned.push(PlannedMove::of(session_id, plan));
+        }
+        return Ok(planned);
+    }
+    blocking(move || {
+        let plans = transfer::plan_each(
+            &source,
+            &destination,
+            &homes,
+            &session_ids,
+            &process_list()?,
+        )?;
+        Ok(session_ids
+            .iter()
+            .zip(plans)
+            .map(|(session_id, plan)| PlannedMove::of(session_id, plan))
+            .collect())
+    })
+    .await
 }
 
 /// Move session `session_id` of profile `profile_id` (or `default:<app>`) to
