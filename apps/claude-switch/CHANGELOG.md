@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.2 (2026-12-14)
+
+
+### Fixed
+
+* **launchers:** the clone watch keeps running after claude-switch is updated; before, every update left it off until claude-switch was started again
+
 ## 2.5.1 (2026-12-14)
 
 
