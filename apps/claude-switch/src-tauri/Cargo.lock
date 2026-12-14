@@ -583,7 +583,7 @@ dependencies = [
 
 [[package]]
 name = "claude-switch"
-version = "2.5.2"
+version = "2.5.3"
 dependencies = [
  "async-trait",
  "block2",

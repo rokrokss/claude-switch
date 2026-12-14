@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.3 (2026-12-15)
+
+
+### Fixed
+
+* **launchers:** a click on a signed clone's notification about one of its Claude Code sessions brings that clone forward also when macOS gives the click to the stock Claude, which it often does
+
 ## 2.5.2 (2026-12-14)
 
 
