@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.1 (2026-12-14)
+
+
+### Fixed
+
+* **launchers:** a click on a signed clone's notification, made while another app is in front, brings that clone forward instead of the stock Claude
+
 ## 2.5.0 (2026-12-04)
 
 
