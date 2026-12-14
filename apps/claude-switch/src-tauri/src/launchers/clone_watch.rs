@@ -29,6 +29,10 @@
 //!   to another Claude. This covers profiles that run the stock app too, not
 //!   only signed clones (see [`link_handler`]).
 //!
+//! Between looks it also watches which app takes the front, to bring a clone
+//! back when a click on one of its notifications has the stock app take the
+//! front from it (see [`clone_focus`](crate::launchers::clone_focus)).
+//!
 //! The agent is installed while some profile has a signed clone, or runs Claude
 //! under Claude's own bundle identifier ([`link_handler::covers`]), and removed
 //! when none does (see [`sync`]). It can also be switched off in System Settings
@@ -47,7 +51,7 @@ use crate::app_kind::CLAUDE;
 use crate::error::{AppError, AppResult};
 use crate::launch;
 use crate::launchers::{clone, link_handler, wrapper};
-use crate::paths::{app_data_dir, clone_bundle_path, resolve_gui_app};
+use crate::paths::{app_data_dir, clone_bundle_path, clone_dir, resolve_gui_app};
 use crate::profiles::{self, Profile};
 
 /// The agent's launchd label.
@@ -240,6 +244,40 @@ pub fn rehome_fresh_strays(version: &str) -> AppResult<Vec<clone::Stray>> {
 
 /// Run the watch until the process is stopped. What one look finds wrong is
 /// logged and the next look goes on.
+///
+/// On macOS the looks run off a timer on the main run loop, which also delivers
+/// the activations [`clone_focus`](crate::launchers::clone_focus) watches, so
+/// everything stays on the main thread as before.
+#[cfg(target_os = "macos")]
+pub fn run() -> ! {
+    use std::cell::RefCell;
+
+    use block2::RcBlock;
+    use objc2_foundation::{NSRunLoop, NSTimer};
+
+    let version = env!("CARGO_PKG_VERSION");
+    let watch = RefCell::new(Watch::default());
+    let look = move || {
+        if let Err(err) = watch.borrow_mut().look(version) {
+            eprintln!("claude-switch: clone watch: {}", err.message());
+        }
+    };
+    look();
+    let block = RcBlock::new(move |_| look());
+    // SAFETY: the timer fires on the main run loop, the thread the block was
+    // made on.
+    let _timer = unsafe {
+        NSTimer::scheduledTimerWithTimeInterval_repeats_block(POLL.as_secs_f64(), true, &block)
+    };
+    let _observer = crate::launchers::clone_focus::observe(is_watched_clone);
+    loop {
+        NSRunLoop::mainRunLoop().run();
+        // Only if the run loop ever finds nothing to run.
+        thread::sleep(POLL);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn run() -> ! {
     let version = env!("CARGO_PKG_VERSION");
     let mut watch = Watch::default();
@@ -249,6 +287,21 @@ pub fn run() -> ! {
         }
         thread::sleep(POLL);
     }
+}
+
+/// Whether `bundle` is the signed clone of a profile the watch looks after.
+/// Compared by the clone's directory, which is named after the profile's id,
+/// so that a profile name's Unicode form cannot make a match fail.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_watched_clone(bundle: &Path) -> bool {
+    let Some(parent) = bundle.parent() else {
+        return false;
+    };
+    profiles::load().is_ok_and(|all| {
+        all.iter()
+            .filter(|profile| watched(profile))
+            .any(|profile| clone_dir(&profile.id).is_ok_and(|dir| dir == parent))
+    })
 }
 
 /// What the watch remembers between looks.
