@@ -51,7 +51,7 @@ use crate::app_kind::CLAUDE;
 use crate::error::{AppError, AppResult};
 use crate::launch;
 use crate::launchers::{clone, link_handler, wrapper};
-use crate::paths::{app_data_dir, clone_bundle_path, clone_dir, resolve_gui_app};
+use crate::paths::{app_data_dir, clone_bundle_path, clone_dir, profile_dir, resolve_gui_app};
 use crate::profiles::{self, Profile};
 
 /// The agent's launchd label.
@@ -289,6 +289,7 @@ pub fn run() -> ! {
         NSTimer::scheduledTimerWithTimeInterval_repeats_block(POLL.as_secs_f64(), true, &block)
     };
     let _observer = crate::launchers::clone_focus::observe(is_watched_clone);
+    crate::launchers::clone_focus::follow_clicks(CLAUDE_BUNDLE_ID, bring_clone_forward);
     loop {
         NSRunLoop::mainRunLoop().run();
         // Only if the run loop ever finds nothing to run.
@@ -321,6 +322,34 @@ fn is_watched_clone(bundle: &Path) -> bool {
             .filter(|profile| watched(profile))
             .any(|profile| clone_dir(&profile.id).is_ok_and(|dir| dir == parent))
     })
+}
+
+/// The bundle identifier Claude and its signed clones post notifications under.
+#[cfg(target_os = "macos")]
+const CLAUDE_BUNDLE_ID: &str = "com.anthropic.claudefordesktop";
+
+/// When usernoted handed a click on a notification about a watched profile's
+/// local session to another process, bring that profile's clone forward.
+#[cfg(target_os = "macos")]
+fn bring_clone_forward(click: &crate::launchers::clone_focus::Click) {
+    use crate::launchers::clone_focus::{bring_forward, has_local_session, local_session};
+
+    let Some(session) = local_session(&click.request) else {
+        return;
+    };
+    let Ok(all) = profiles::load() else {
+        return;
+    };
+    let owner = all
+        .iter()
+        .filter(|profile| watched(profile))
+        .find(|profile| {
+            profile_dir(&profile.id)
+                .is_ok_and(|dir| has_local_session(&dir.join("gui-data"), session))
+        });
+    if let Some(dir) = owner.and_then(|profile| clone_dir(&profile.id).ok()) {
+        bring_forward(&dir, click);
+    }
 }
 
 /// What the watch remembers between looks.

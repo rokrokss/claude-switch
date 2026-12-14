@@ -237,7 +237,7 @@ A Claude Desktop update never requires rebuilding or updating claude-switch. Not
 
 - The bundle ID is shared, so a `claude://` link goes to whichever instance LaunchServices picks. Google sign-in is kept off that path while a signed-clone or script-mode Claude profile signs in (§5.10).
 - Notification settings, default-app choices and login items are shared with the original.
-- A click on a clone's notification brings the stock app forward after the clone. The watch brings the clone back (§5.11).
+- A click on a clone's notification brings the stock app forward, after the clone or instead of it. The watch brings the clone back, or forward when the notification is about one of its local sessions (§5.11).
 - The original and every clone share the ShipIt cache (`~/Library/Caches/com.anthropic.claudefordesktop.ShipIt`) (check F4).
 - A clone that updated itself becomes a separate copy of about 650 MB. It is not excluded from Time Machine.
 - With a development build (`tauri dev`), the watch points at the development binary. Running the installed app corrects it.
@@ -264,7 +264,7 @@ Measured with Claude 2.42304.0 (2026-10-16):
 
 Measured on macOS 27 (Darwin 27.2.0) with Claude 19.9903.1 (2026-12-14), the stock app and clone `l` running:
 
-- **What a click does.** The response goes to the process that posted the notification: usernoted logs `Notifying UserNotifications client com.anthropic.claudefordesktop:<clone pid> about response`, and the clone comes to the front.
+- **What a click does.** Sometimes the response goes to the process that posted the notification: usernoted logs `Notifying UserNotifications client com.anthropic.claudefordesktop:<clone pid> about response`, and the clone comes to the front. Often it doesn't (see "Clicks that go to the stock app" below).
 - **Why the stock app comes forward.** usernoted then logs `Bringing app com.anthropic.claudefordesktop front for response with URL: file:///Applications/Claude.app/`, and the stock instance takes the front 21 ms after the clone. The URL comes from the shared bundle ID, so the clone stays behind with the clicked conversation open.
 - **Why it is put right from outside.** The clone can't be changed, and registering a clone for the bundle ID could only ever be right for one clone. Tools that give each copy its own bundle ID (wrapper mode here) don't have the problem. Firefox profiles, which share one, have had the same bug open since 2020 (Mozilla bug 1653997).
 - **The fix.** Between its looks, the watch runs the main run loop and observes `NSWorkspaceDidActivateApplicationNotification`. When an app is activated within 500 ms (`TAKEOVER`) after a watched signed clone with the same bundle ID, the watch activates the clone again (`activateWithOptions`, measured to work from the LaunchAgent).
@@ -280,6 +280,15 @@ Measured on macOS 27 (Darwin 27.2.0) with Claude 19.9903.1 (2026-12-14), the sto
   - A click while the clone is already the front app. Activating it again posts no activation, so the stock app taking the front reads like a switch made by hand, and is left alone.
   - Activations are timed when the watch receives them. While a look runs (quitting a stray can take up to 10 s), they wait, and two that queue behind it read as simultaneous.
 - **Not verified**: a click when the stock app isn't running (usernoted then has no instance at that URL); script-mode profiles, which run from the stock bundle's own path and are not watched.
+- **Clicks that go to the stock app** (measured 2026-12-14/15, same setup). usernoted hands a click to one process per bundle ID, and which one is its own choice: at 10:08 it gave a click to clone `l`, which had posted the notification, and from 11:43 on it gave all five clicks on clone `l`'s notifications to the stock pid. The clone never comes forward, so the takeover check above has nothing to undo. 2.5.1 covered only the first case.
+- **The fix for those (2.5.3).** The watch runs `log stream --style ndjson --predicate 'process == "usernoted" AND eventMessage BEGINSWITH "Notifying UserNotifications client com.anthropic.claudefordesktop:"'` and reads the pid and the request ID from each click (`parse_click`).
+  - Claude's request IDs, over two days: `idle-local_<id>` (580 of 655), `idle-session_<id>` (56), `scheduled-local_<id>`, `permission-<uuid>`, `ask-question-<uuid>`.
+  - The two `-local_` kinds name a local Claude Code session, which Claude saves as `gui-data/claude-code-sessions/<account>/<organization>/local_<id>.json`. When a watched profile has it and the click went to another pid, the watch activates that profile's running clone. If the stock app comes forward after it, the takeover check brings the clone back.
+  - Other kinds are left alone. usernoted logs no poster pid, and the record's `source` is the same for every instance, so nothing else tells whose notification it was.
+  - `log stream` needs an administrator account. If it ends, the watch logs that once and starts it again every minute. It runs in the watch's process group, so launchd ends it with the watch.
+  - The clone never hears of the click, so it comes forward without opening the session. A clone that isn't running isn't opened.
+  - Verified: parsing and the session lookup by unit tests. A dev build of the watch, run as a launchd job, kept `log stream` running. A click on a notification of the stock app's own session went to the stock app, and the watch left it alone.
+  - Not verified before release: a real click on a clone's notification that macOS gives to the stock app.
 
 ---
 
@@ -289,7 +298,7 @@ Measured on macOS 27 (Darwin 27.2.0) with Claude 19.9903.1 (2026-12-14), the sto
 |------|------|
 | `src-tauri/src/launchers/clone.rs` | Refresh plan (`plan`), building and verifying (`ensure`, `build`, `verify`), the icon, ownership, stray detection and quitting |
 | `src-tauri/src/launchers/clone_watch.rs` | LaunchAgent plist, `sync`, the `--watch-clones` loop, notifications |
-| `src-tauri/src/launchers/clone_focus.rs` | Bringing a clone back to the front after a click on its notification (§5.11) |
+| `src-tauri/src/launchers/clone_focus.rs` | Bringing a clone to the front after a click on its notification: the takeover check, and following usernoted's log for clicks it gives to another instance (§5.11) |
 | `src-tauri/src/launchers/link_handler.rs`, `src-tauri/Info.plist` | Holding the `claude://` scheme while a profile signs in, and forwarding links to Claude meanwhile (§5.10) |
 | `src-tauri/src/launch.rs` | `open_profile_with`, `open_signed_clone`, `CloneEffects` and `launch_clone_with` (fallback), `open_instance_of` |
 | `src-tauri/src/launchers/script.rs` | `handoff_launcher_script`, `hands_off`, `handoff_host` |
