@@ -56,6 +56,10 @@ The script's defaults can be overridden with `SIGNING_KEY`, `TAURI_SIGNING_PRIVA
 
 The bundler makes `claude-switch.app.tar.gz` while it builds, before the app is notarized. The script notarizes afterwards, with the notarytool keychain profile. Stapling then writes the ticket into the app (`Contents/CodeResources`), and the script packs and signs the tarball again from the stapled app.
 
+## Updating from 2.5.0
+
+The updater key's password lived only in the login keychain, and was lost when macOS replaced that keychain on 2026-12-07. 2.5.1 is therefore signed with a new key. 2.5.0 and earlier carry the old public key: they announce 2.5.1, but installing it from the app fails, so the notes of 2.5.1 tell their users to download the DMG once. Keep the new key's password in a password manager as well as in the keychain.
+
 ## Updating from 1.4.0
 
 1.4.0 shipped before the project had its own updater key. It carries the upstream project's public key, and its release has no `latest.json`. It reads the same `latest.json` URL, so it will announce the next release, but it can't verify the signature. Installing from the app fails, and its users have to download that release's DMG by hand once. Say so in the notes of the first release that has `latest.json`, for example:

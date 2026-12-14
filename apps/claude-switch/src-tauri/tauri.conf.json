@@ -71,7 +71,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdGOTNBNUYyM0NFQ0ZDMjgKUldRby9Pdzg4cVdUZnpHbWgydWVSNTFQYlNVRXJIcG8vUjRsWi9UajY4SnViNm5kOWhQaE5nUUoK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUyMUQwNjAwN0Q1QjgwMjUKUldRbGdGdDlBQVlkNHIvS0FhM0xLTXovL1E5Tk96dWp2RGp6dmU5N3RxTC9IL3JZYlFJdlhxZmMK",
       "endpoints": [
         "https://github.com/rokrokss/claude-switch/releases/latest/download/latest.json"
       ]

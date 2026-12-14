@@ -3,6 +3,10 @@
 ## 2.5.1 (2026-12-14)
 
 
+### Changed
+
+* **updater:** releases are signed with a new key; 2.5.0 and earlier can't verify this one, so it is installed by hand once
+
 ### Fixed
 
 * **launchers:** a click on a signed clone's notification, made while another app is in front, brings that clone forward instead of the stock Claude
