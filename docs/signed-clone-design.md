@@ -197,7 +197,7 @@ A stray is a process whose executable is `profiles/<id>/app.noindex/*.app/Conten
 - **Installing and removing the watch**: `clone_watch::sync` runs after a profile is created, edited or deleted, after a surface is switched, and when the app starts.
   - If any GUI profile uses a signed clone, or is a Claude profile in script mode (for sign-in, §5.10), the watch is installed with `launchctl bootstrap`.
   - If none does, it is booted out and its plist deleted.
-  - If the executable has moved, the plist is rewritten.
+  - If the executable has moved, or claude-switch is a new version, the plist is rewritten and the watch restarted. The old watch is booted out and `sync` waits (up to 5 s) until launchd no longer lists it before bootstrapping the new one: `bootout` can return while the old process is still exiting, and a bootstrap in that window fails with "37: Operation already in progress". Before 2.5.2 that left the watch off after every update until claude-switch was started again.
   - The user can switch it off in System Settings → General → Login Items & Extensions.
 
 ### 5.7 Switching modes, and going back
