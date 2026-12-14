@@ -2,8 +2,8 @@
 //! notifications.
 //!
 //! A clone posts its notifications under the vendor's bundle identifier, which
-//! it shares with the stock app. A click on one does reach the clone: macOS
-//! hands the response to the process that posted it, and the clone comes to the
+//! it shares with the stock app. A click on one can reach the clone: macOS may
+//! hand the response to the process that posted it, and the clone comes to the
 //! front. But macOS then also opens the app it has registered for that
 //! identifier, `/Applications/Claude.app`, and the stock instance takes the
 //! front from the clone. Measured on macOS 27 with Claude 19.9903.1, usernoted
