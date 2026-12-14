@@ -71,6 +71,10 @@ const UPDATE_SETTLE: Duration = Duration::from_secs(30);
 
 const LAUNCHCTL: &str = "/bin/launchctl";
 
+/// How long [`boot_out`] waits for launchd to remove the agent. The watch
+/// exits within milliseconds of being told to.
+const BOOTOUT_SETTLE: Duration = Duration::from_secs(5);
+
 /// Pure: whether the watch is wanted: some profile opens its desktop app from a
 /// signed clone, or signs in to Claude under Claude's own bundle identifier.
 pub fn wanted(profiles: &[Profile]) -> bool {
@@ -151,7 +155,7 @@ pub fn sync(profiles: &[Profile]) -> AppResult<()> {
 
     if !wanted(profiles) {
         if loaded {
-            launchctl(&["bootout", &service])?;
+            boot_out(&service)?;
         }
         if plist.exists() {
             fs::remove_file(&plist)?;
@@ -165,7 +169,7 @@ pub fn sync(profiles: &[Profile]) -> AppResult<()> {
         return Ok(());
     }
     if loaded {
-        let _ = launchctl(&["bootout", &service]);
+        let _ = boot_out(&service);
     }
     if let Some(parent) = plist.parent() {
         fs::create_dir_all(parent)?;
@@ -193,6 +197,21 @@ fn user_id() -> AppResult<String> {
         return Err(AppError::Validation("could not read the user id".into()));
     }
     Ok(uid)
+}
+
+/// Stop the agent `service` (`gui/<uid>/<label>`) and wait until launchd has
+/// let go of it. `launchctl bootout` can return while the old process is still
+/// exiting, and bootstrapping the label before launchd has removed it fails
+/// ("Operation already in progress"): restarting the watch for a new version
+/// left it off. Stops waiting after [`BOOTOUT_SETTLE`], and a bootstrap then
+/// fails and says so.
+fn boot_out(service: &str) -> AppResult<()> {
+    launchctl(&["bootout", service])?;
+    let started = Instant::now();
+    while launchctl(&["print", service]).is_ok() && started.elapsed() < BOOTOUT_SETTLE {
+        thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
 }
 
 fn launchctl(args: &[&str]) -> AppResult<()> {
@@ -516,5 +535,58 @@ mod tests {
         assert!(!version_changed(Some(&seen("2.1")), Some(&v1)));
         assert!(!version_changed(Some(&seen("2.1")), None), "clone gone");
         assert!(version_changed(Some(&seen("2.1")), Some(&v2)));
+    }
+
+    /// Opt-in: loads a throwaway agent into the user's launchd domain, so gated
+    /// behind CLAUDE_SWITCH_E2E=1. Its process takes a moment to exit, as the
+    /// watch does; loading it again straight after [`boot_out`] must work, the
+    /// way [`sync`] restarts the watch for a new version.
+    #[test]
+    fn an_agent_booted_out_can_be_bootstrapped_again_at_once() {
+        if std::env::var("CLAUDE_SWITCH_E2E").is_err() {
+            eprintln!("skipping; set CLAUDE_SWITCH_E2E=1 to run");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let label = format!("app.claude-switch.test.bootout-{}", std::process::id());
+        let plist = dir.path().join(format!("{label}.plist"));
+        let mut dict = Dictionary::new();
+        dict.insert("Label".into(), Value::String(label.clone()));
+        dict.insert(
+            "ProgramArguments".into(),
+            Value::Array(
+                [
+                    "/bin/sh",
+                    "-c",
+                    "trap 'sleep 0.05; exit 0' TERM; /bin/sleep 600 & wait",
+                ]
+                .into_iter()
+                .map(|arg| Value::String(arg.into()))
+                .collect(),
+            ),
+        );
+        dict.insert("RunAtLoad".into(), Value::Boolean(true));
+        dict.insert("KeepAlive".into(), Value::Boolean(true));
+        ::plist::to_file_xml(&plist, &Value::Dictionary(dict)).unwrap();
+        let domain = format!("gui/{}", user_id().unwrap());
+        let service = format!("{domain}/{label}");
+        let plist = plist.display().to_string();
+
+        launchctl(&["bootstrap", &domain, &plist]).unwrap();
+        let mut results = Vec::new();
+        for _ in 0..3 {
+            thread::sleep(Duration::from_millis(500));
+            boot_out(&service).unwrap();
+            results.push(launchctl(&["bootstrap", &domain, &plist]));
+            if results.last().unwrap().is_err() {
+                thread::sleep(Duration::from_secs(1));
+                let _ = launchctl(&["bootstrap", &domain, &plist]);
+            }
+        }
+        boot_out(&service).unwrap();
+
+        for result in results {
+            assert!(result.is_ok(), "{}", result.unwrap_err().message());
+        }
     }
 }
