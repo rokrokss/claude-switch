@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod clone;
+pub mod clone_focus;
 pub mod clone_watch;
 pub mod command;
 pub mod gui;

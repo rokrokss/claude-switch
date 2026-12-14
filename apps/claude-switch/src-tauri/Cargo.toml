@@ -111,6 +111,9 @@ objc2-foundation = { version = "0.3", features = [
     "NSNotification",
     "NSOperation",
     "NSPredicate",
+    # The clone watch's main run loop (launchers::clone_watch).
+    "NSRunLoop",
+    "NSTimer",
 ] }
 # Post notifications as claude-switch, and hear about clicks on them.
 block2 = "0.6"

@@ -191,7 +191,7 @@ A stray is a process whose executable is `profiles/<id>/app.noindex/*.app/Conten
 | At launch | `launch::open_signed_clone` | Strays 20 s old or younger are quit; older ones are asked about (§5.3). SIGKILL is never used. |
 | When opening Default | `commands::open_default_gui` | Re-homes fresh strays first; otherwise the stock launch would hand itself over to the stray. |
 | Session checks | `sessions::instance::desktop_pids` | A stray uses the stock data, so it **counts as the default instance**. |
-| The clone watch | `clone_watch` (`claude-switch --watch-clones`, every 2 s) | Re-homes fresh strays. Notifies once per pid about an older stray. For S6: when a clone's version changed and nothing runs from it 30 s later, sends a notification. |
+| The clone watch | `clone_watch` (`claude-switch --watch-clones`, every 2 s) | Re-homes fresh strays. Notifies once per pid about an older stray. For S6: when a clone's version changed and nothing runs from it 30 s later, sends a notification. Between looks, brings a clone back after a notification click (§5.11). |
 
 - **Why S6 is not reopened automatically**: Squirrel also installs updates silently when the user simply quits. So from outside there is no telling whether a relaunch was meant. Instead the notification says "updated; if it didn't reopen, open it again", which is right either way. A clone this app made itself matches `clonedFromVersion` in `clone.json`, so it causes no notification.
 - **Installing and removing the watch**: `clone_watch::sync` runs after a profile is created, edited or deleted, after a surface is switched, and when the app starts.
@@ -237,6 +237,7 @@ A Claude Desktop update never requires rebuilding or updating claude-switch. Not
 
 - The bundle ID is shared, so a `claude://` link goes to whichever instance LaunchServices picks. Google sign-in is kept off that path while a signed-clone or script-mode Claude profile signs in (§5.10).
 - Notification settings, default-app choices and login items are shared with the original.
+- A click on a clone's notification brings the stock app forward after the clone. The watch brings the clone back (§5.11).
 - The original and every clone share the ShipIt cache (`~/Library/Caches/com.anthropic.claudefordesktop.ShipIt`) (check F4).
 - A clone that updated itself becomes a separate copy of about 650 MB. It is not excluded from Time Machine.
 - With a development build (`tauri dev`), the watch points at the development binary. Running the installed app corrects it.
@@ -259,6 +260,27 @@ Measured with Claude 2.42304.0 (2026-10-16):
 - **Links in the meantime.** Any `claude://` link that reaches claude-switch while it is the handler is passed on with `open -b <Claude's bundle ID>`. That is the instance LaunchServices would have picked anyway. If claude-switch isn't running, LaunchServices starts it to take the link.
 - **Verified by hand.** A throwaway bundle that declared `claude` was made the handler. Clicking Google sign-in in the clone then logged `Not the claude:// handler; keeping ASWebAuth`, and the profile signed in. Script mode is not yet verified by hand (check C1).
 
+### 5.11 Notification clicks (`clone_focus`)
+
+Measured on macOS 27 (Darwin 27.2.0) with Claude 19.9903.1 (2026-12-14), the stock app and clone `l` running:
+
+- **What a click does.** The response goes to the process that posted the notification: usernoted logs `Notifying UserNotifications client com.anthropic.claudefordesktop:<clone pid> about response`, and the clone comes to the front.
+- **Why the stock app comes forward.** usernoted then logs `Bringing app com.anthropic.claudefordesktop front for response with URL: file:///Applications/Claude.app/`, and the stock instance takes the front 21 ms after the clone. The URL comes from the shared bundle ID, so the clone stays behind with the clicked conversation open.
+- **Why it is put right from outside.** The clone can't be changed, and registering a clone for the bundle ID could only ever be right for one clone. Tools that give each copy its own bundle ID (wrapper mode here) don't have the problem. Firefox profiles, which share one, have had the same bug open since 2020 (Mozilla bug 1653997).
+- **The fix.** Between its looks, the watch runs the main run loop and observes `NSWorkspaceDidActivateApplicationNotification`. When an app is activated within 500 ms (`TAKEOVER`) after a watched signed clone with the same bundle ID, the watch activates the clone again (`activateWithOptions`, measured to work from the LaunchAgent).
+  - Nobody switches between two windows of one app that fast by hand. A switch 900 ms apart was measured to be left alone.
+  - The stock app is never brought back, only a clone.
+  - After bringing a clone back, the watch brings no other back for 1 s, so that two clones can't take turns.
+  - Every time it acts, it logs a line to `clone-watch.log`.
+- **Verified** with a dev build of the watch, Finder in front each time:
+  - The clone, then the stock app activated 20 ms later: the clone ended up in front, and the log showed the line.
+  - The clone, then `open /Applications/Claude.app`, as usernoted does: the clone came back, and was still in front 3 s later, after the stock app had handled its reopen event.
+  - The looks still run off the timer (`sample` showed `__NSFireTimer` calling `Watch::look`).
+- **Not covered**:
+  - A click while the clone is already the front app. Activating it again posts no activation, so the stock app taking the front reads like a switch made by hand, and is left alone.
+  - Activations are timed when the watch receives them. While a look runs (quitting a stray can take up to 10 s), they wait, and two that queue behind it read as simultaneous.
+- **Not verified**: a click when the stock app isn't running (usernoted then has no instance at that URL); script-mode profiles, which run from the stock bundle's own path and are not watched.
+
 ---
 
 ## 6. Code map
@@ -267,6 +289,7 @@ Measured with Claude 2.42304.0 (2026-10-16):
 |------|------|
 | `src-tauri/src/launchers/clone.rs` | Refresh plan (`plan`), building and verifying (`ensure`, `build`, `verify`), the icon, ownership, stray detection and quitting |
 | `src-tauri/src/launchers/clone_watch.rs` | LaunchAgent plist, `sync`, the `--watch-clones` loop, notifications |
+| `src-tauri/src/launchers/clone_focus.rs` | Bringing a clone back to the front after a click on its notification (§5.11) |
 | `src-tauri/src/launchers/link_handler.rs`, `src-tauri/Info.plist` | Holding the `claude://` scheme while a profile signs in, and forwarding links to Claude meanwhile (§5.10) |
 | `src-tauri/src/launch.rs` | `open_profile_with`, `open_signed_clone`, `CloneEffects` and `launch_clone_with` (fallback), `open_instance_of` |
 | `src-tauri/src/launchers/script.rs` | `handoff_launcher_script`, `hands_off`, `handoff_host` |
